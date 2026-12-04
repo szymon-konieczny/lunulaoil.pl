@@ -19,15 +19,26 @@ import {
 import { getRegion } from "./regions"
 import { getLocale } from "@lib/data/locale-actions"
 
+// Jak dlugo odczyt koszyka moze isc z cache Next.js. Mutacje ze storefrontu i
+// tak wolaja revalidateTag od razu, wiec to jest gorna granica dla zmian
+// zrobionych POZA storefrontem (panel, skrypt, cron paynow-reconcile). Bez tego
+// force-cache trzymal odpowiedz w nieskonczonosc - 2026-12-04 strona koszyka
+// renderowala koszyk skasowany z bazy cztery godziny wczesniej.
+const CART_CACHE_SECONDS = 30
+
 /**
  * Retrieves a cart by its ID. If no ID is provided, it will use the cart ID from the cookies.
  * @param cartId - optional - The ID of the cart to retrieve.
- * @returns The cart object if found, or null if not found.
+ * @returns Koszyk albo null, gdy uzywalnego koszyka nie ma: brak cookie, koszyk
+ *   zniknal z backendu (404) albo jest juz zamowieniem (completed_at).
+ * @throws gdy koszyka nie udalo sie pobrac (backend nie odpowiada, 500, timeout).
+ *   Wczesniej kazdy taki blad byl tutaj zamieniany na null, a strona koszyka
+ *   pokazywala wtedy "Twoj koszyk jest pusty" - klamstwo, ktorego nic nie logowalo.
  */
 export async function retrieveCart(cartId?: string, fields?: string) {
   const id = cartId || (await getCartId())
   fields ??=
-    "*items, *region, *items.product, *items.product.images, *items.product.shipping_profile, *items.variant, *items.thumbnail, *items.metadata, +items.total, *promotions, +shipping_methods.name"
+    "*items, *region, *items.product, *items.product.images, *items.product.shipping_profile, *items.variant, *items.thumbnail, *items.metadata, +items.total, *promotions, +shipping_methods.name, +completed_at"
 
   if (!id) {
     return null
@@ -39,9 +50,10 @@ export async function retrieveCart(cartId?: string, fields?: string) {
 
   const next = {
     ...(await getCacheOptions("carts")),
+    revalidate: CART_CACHE_SECONDS,
   }
 
-  return await sdk.client
+  const cart = await sdk.client
     .fetch<HttpTypes.StoreCartResponse>(`/store/carts/${id}`, {
       method: "GET",
       query: {
@@ -52,7 +64,26 @@ export async function retrieveCart(cartId?: string, fields?: string) {
       cache: "force-cache",
     })
     .then(({ cart }: { cart: HttpTypes.StoreCart }) => cart)
-    .catch(() => null)
+    .catch((error: unknown) => {
+      // 404 to jedyny blad, ktory naprawde znaczy "nie ma takiego koszyka"
+      // (wygasl, zostal skasowany). Cala reszta to awaria i musi poleciec dalej.
+      if ((error as { status?: number })?.status === 404) {
+        return null
+      }
+
+      throw error
+    })
+
+  // Zakonczony koszyk to juz zamowienie, ale backend oddaje go normalnie:
+  // 200 z pozycjami i totalem. Bez tej kontroli klient, ktoremu cookie zostalo
+  // po zamowieniu (albo ktoremu cron paynow-reconcile zamknal koszyk pod reka),
+  // widzial "koszyk-widmo" z juz kupionymi produktami, a kazde dodanie do
+  // koszyka konczylo sie 400 "Cart is already completed" i martwym przyciskiem.
+  if (cart?.completed_at) {
+    return null
+  }
+
+  return cart
 }
 
 export async function getOrSetCart(countryCode: string) {
@@ -62,7 +93,12 @@ export async function getOrSetCart(countryCode: string) {
     throw new Error(`Region not found for country code: ${countryCode}`)
   }
 
-  let cart = await retrieveCart(undefined, "id,region_id")
+  // completed_at musi byc w tej waskiej liscie pol - bez niego retrieveCart nie
+  // rozpozna zakonczonego koszyka i doklejalibysmy pozycje do zamowienia.
+  // Blad inny niz 404 leci wyzej: lepiej, zeby dodanie do koszyka sie nie udalo,
+  // niz zeby chwilowa awaria backendu zalozyla drugi koszyk i osierocila ten,
+  // ktory klient wlasnie kompletuje.
+  let cart = await retrieveCart(undefined, "id,region_id,completed_at")
 
   const headers = {
     ...(await getAuthHeaders()),
@@ -526,7 +562,10 @@ export async function placeOrder(cartId?: string) {
     const orderCacheTag = await getCacheTag("orders")
     revalidateTag(orderCacheTag)
 
-    removeCartId()
+    // await, bo redirect() rzuca od razu po tej linii - bez niego skasowanie
+    // cookie bylo wyscigiem, a cookie po zamowieniu zostawia klienta z
+    // koszykiem-widmem na max 7 dni (tyle zyje _medusa_cart_id).
+    await removeCartId()
     redirect(`/${countryCode}/order/${cartRes?.order.id}/confirmed`)
   }
 
