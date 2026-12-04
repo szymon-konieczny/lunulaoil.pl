@@ -16,7 +16,13 @@ export const metadata: Metadata = {
 
 export default async function PageLayout(props: { children: React.ReactNode }) {
   const customer = await retrieveCustomer()
-  const cart = await retrieveCart()
+  // Koszyk jest tu tylko dla paska darmowej wysylki i banera niezgodnosci,
+  // wiec jego awaria nie moze wywrocic calego layoutu - traktujemy ja jak brak
+  // koszyka, ale zostawiamy slad w logach.
+  const cart = await retrieveCart().catch((error) => {
+    console.error("Nie udało się pobrać koszyka w layoucie:", error)
+    return null
+  })
   const isB2B = await retrieveIsB2B()
   let shippingOptions: StoreCartShippingOption[] = []
 

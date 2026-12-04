@@ -1,5 +1,7 @@
 import { retrieveCart } from "@lib/data/cart"
 import { retrieveCustomer } from "@lib/data/customer"
+import { HttpTypes } from "@medusajs/types"
+import CartLoadError from "@modules/cart/components/cart-load-error"
 import PaymentWrapper from "@modules/checkout/components/payment-wrapper"
 import CheckoutForm from "@modules/checkout/templates/checkout-form"
 import CheckoutSummary from "@modules/checkout/templates/checkout-summary"
@@ -11,7 +13,17 @@ export const metadata: Metadata = {
 }
 
 export default async function Checkout() {
-  const cart = await retrieveCart()
+  let cart: HttpTypes.StoreCart | null = null
+
+  try {
+    cart = await retrieveCart()
+  } catch (error) {
+    // Awaria pobrania koszyka w kasie. notFound() mowiloby klientowi, ze jego
+    // koszyk nie istnieje, i kazalo czyscic cookie - na najdrozszej stronie
+    // w sklepie to najgorsza mozliwa rada.
+    console.error("Nie udało się pobrać koszyka w kasie:", error)
+    return <CartLoadError />
+  }
 
   if (!cart) {
     return notFound()
