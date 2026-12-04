@@ -7,6 +7,8 @@ import {
   Transition,
 } from "@headlessui/react"
 import { convertToLocale } from "@lib/util/money"
+import { usePriceMode } from "@lib/context/price-mode-context"
+import { subtotalLabel } from "@lib/util/price-display"
 import { HttpTypes } from "@medusajs/types"
 import { Button } from "@medusajs/ui"
 import DeleteButton from "@modules/common/components/delete-button"
@@ -51,7 +53,13 @@ const CartDropdown = ({
       return acc + item.quantity
     }, 0) || 0
 
-  const subtotal = cartState?.subtotal ?? 0
+  // cart.subtotal jest NETTO, a pozycje nad ta linia sa brutto - stad brala sie
+  // "Suma czesciowa (z VAT) 186,99 zl" pod pozycja za 230,00 zl.
+  // Bierzemy kwote po rabatach (item_*), bo szuflada nie ma wiersza "Rabat",
+  // w odroznieniu od CartTotals, ktore dlatego uzywa original_item_*.
+  const mode = usePriceMode()
+  const subtotal =
+    (mode === "net" ? cartState?.item_subtotal : cartState?.item_total) ?? 0
   const itemRef = useRef<number>(totalItems || 0)
 
   const timedOpen = () => {
@@ -207,8 +215,7 @@ const CartDropdown = ({
                 <div className="p-4 flex flex-col gap-y-4 text-small-regular">
                   <div className="flex items-center justify-between">
                     <span className="text-ui-fg-base font-semibold">
-                      Suma częściowa{" "}
-                      <span className="font-normal">(z VAT)</span>
+                      {subtotalLabel(mode)}
                     </span>
                     <span
                       className="text-large-semi"
