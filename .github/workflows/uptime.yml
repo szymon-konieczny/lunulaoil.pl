@@ -5,8 +5,15 @@ name: uptime
 # (see the 2026-08-08..11 outage — DB dead for 3 days while /health was green).
 # A rendered storefront page proves front + backend + database end-to-end.
 #
-# On failure GitHub emails the workflow author automatically (one email per
-# failed run, i.e. roughly every 15 minutes while the shop is down).
+# The alert is raised as a GitHub ISSUE, not left to GitHub's own Actions
+# notifications. Those are silent on this account: on 2026-12-06 a deliberately
+# failed run (workflow_dispatch with a bad URL, triggering_actor = repo owner,
+# branch main) produced no email and no inbox entry, and the account has never
+# received a single `ci_activity` notification — while pull request
+# notifications arrive normally. Issues ride that working channel.
+#
+# Deliberately hosted on GitHub, not as a Railway cron: in the 2026-08 outage
+# the broken thing WAS Railway, so a watchdog living there dies with the shop.
 
 on:
   schedule:
@@ -17,7 +24,9 @@ on:
         description: "Override checked URL (only for testing the alert path)"
         required: false
 
-permissions: {}
+permissions:
+  contents: read
+  issues: write
 
 jobs:
   storefront:
@@ -25,15 +34,22 @@ jobs:
     timeout-minutes: 6
     steps:
       - name: Check storefront renders
+        id: check
         env:
           URL: ${{ inputs.url || 'https://www.lunulaoil.pl/pl' }}
+          PROD_URL: "https://www.lunulaoil.pl/pl"
         run: |
           set -u
           code=000
           for attempt in 1 2 3; do
-            code=$(curl -sSL -o body.html -w '%{http_code}' --max-time 25 "$URL" || echo 000)
+            # curl prints %{http_code} even when it fails, and on a hard failure
+            # (DNS, refused connection) it also exits non-zero. Never write this
+            # as `$(curl ... || echo 000)`: curl's own "000" and the fallback
+            # both land in $code and the alert then says "last HTTP 000000".
+            code=$(curl -sSL -o body.html -w '%{http_code}' --max-time 25 "$URL") || code=000
             if [ "$code" = "200" ] && grep -qi "koszyk" body.html; then
               echo "OK: HTTP 200, shop layout rendered (attempt $attempt)"
+              echo "down=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "attempt $attempt failed: HTTP $code"
@@ -41,12 +57,88 @@ jobs:
           done
 
           echo "::error::lunulaoil.pl is DOWN — storefront did not render (last HTTP $code)"
-          echo "=== diagnostics ==="
-          echo "--- storefront headers ---"
-          curl -sSI --max-time 20 "$URL" || true
-          echo "--- api.lunulaoil.pl/health ---"
-          curl -sSi --max-time 20 https://api.lunulaoil.pl/health | head -15 || true
-          echo "=== hints ==="
-          echo "* 'x-railway-fallback: true' in headers = Railway has no live deployment (check Railway dashboard/billing)."
-          echo "* /health 200 with storefront down usually means Postgres is dead — check 'railway logs --service Postgres'."
-          exit 1
+          echo "down=true" >> "$GITHUB_OUTPUT"
+
+          # The diagnostics go into the issue body, so the alert carries what is
+          # needed to act on it instead of just a link to a log.
+          : > alert.md
+          if [ "$URL" != "$PROD_URL" ]; then
+            echo "> **To jest test alertu.** Sprawdzany byl adres \`$URL\`, nie produkcja." >> alert.md
+            echo >> alert.md
+          fi
+          {
+            echo "Storefront nie wyrenderowal sie w trzech probach."
+            echo
+            echo "- sprawdzany adres: \`$URL\`"
+            echo "- ostatni kod HTTP: \`$code\` (\`000\` = nie udalo sie nawet polaczyc)"
+            echo "- przebieg: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "<details><summary>Diagnostyka</summary>"
+            echo
+            echo '```'
+            echo "--- naglowki storefrontu ---"
+            curl -sSI --max-time 20 "$URL" 2>&1 | head -20 || true
+            echo "--- api.lunulaoil.pl/health ---"
+            curl -sSi --max-time 20 https://api.lunulaoil.pl/health 2>&1 | head -15 || true
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            echo "**Gdzie szukac:**"
+            echo "- \`x-railway-fallback: true\` w naglowkach = Railway nie ma zywego deployu (dashboard, billing)."
+            echo "- \`/health\` oddaje 200, a storefront lezy = zwykle martwy Postgres, \`railway logs --service Postgres\`."
+          } >> alert.md
+
+      - name: Raise alert issue
+        if: steps.check.outputs.down == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          # The label may not exist yet; creating it is idempotent enough.
+          gh label create uptime --color B60205 --description "Automatyczny alert z workflow uptime" 2>/dev/null || true
+          num=$(gh issue list --label uptime --state open --limit 1 --json number --jq '.[0].number // ""')
+          if [ -z "$num" ]; then
+            url=$(gh issue create \
+              --title "Sklep nie odpowiada (od $(date -u '+%Y-%m-%d %H:%M UTC'))" \
+              --label uptime \
+              --assignee "$GITHUB_REPOSITORY_OWNER" \
+              --body-file alert.md)
+            echo "zgloszone nowe issue: $url"
+            exit 0
+          fi
+          # The outage is still on. Comment at most once an hour, so a 15-minute
+          # schedule does not turn one issue into a wall of 96 comments a day.
+          last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$num/comments?per_page=100" --jq '[.[].created_at] | last // ""')
+          if [ -z "$last" ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$num" --jq '.created_at')
+          fi
+          age=$(( $(date -u +%s) - $(date -u -d "$last" +%s) ))
+          if [ "$age" -ge 3300 ]; then
+            gh issue comment "$num" --body-file alert.md
+            echo "dolozony komentarz do #$num (poprzedni wpis $age s temu)"
+          else
+            echo "issue #$num juz otwarte, ostatni wpis $age s temu - nie dokladam"
+          fi
+
+      - name: Clear alert issue
+        if: steps.check.outputs.down == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          num=$(gh issue list --label uptime --state open --limit 1 --json number --jq '.[0].number // ""')
+          if [ -z "$num" ]; then
+            echo "sklep dziala, nie ma otwartego alertu"
+            exit 0
+          fi
+          gh issue comment "$num" --body "Sklep znow odpowiada ($(date -u '+%Y-%m-%d %H:%M UTC')). Zamykam automatycznie. Przebieg: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue close "$num"
+          echo "zamkniete #$num"
+
+      # Keep the run history honest: a failed check is a red run, as before.
+      - name: Fail the run when down
+        if: steps.check.outputs.down == 'true'
+        run: exit 1
