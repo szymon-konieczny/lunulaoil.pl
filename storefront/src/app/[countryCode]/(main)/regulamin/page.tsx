@@ -300,7 +300,7 @@ export default function TermsPage() {
                   oraz ustawy z dnia 30 maja 2014 r. o prawach konsumenta.
                 </li>
                 <li>
-                  Regulamin obowiązuje od dnia 18.03.2026 r.
+                  Regulamin obowiązuje od dnia 20.12.2026 r.
                 </li>
               </ol>
             </section>
