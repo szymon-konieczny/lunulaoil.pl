@@ -270,14 +270,14 @@ export default function TermsPage() {
                 <li>
                   Szczegółowe informacje dotyczące możliwości skorzystania przez
                   Konsumenta z pozasądowych sposobów rozpatrywania reklamacji
-                  dostępne są na stronie{" "}
+                  oraz rejestr uprawnionych podmiotów dostępne są na stronie{" "}
                   <a
-                    href="https://ec.europa.eu/consumers/odr"
+                    href="https://polubowne.uokik.gov.pl/"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-brand-primary hover:underline"
                   >
-                    platformy ODR
+                    Urzędu Ochrony Konkurencji i Konsumentów
                   </a>
                   .
                 </li>
