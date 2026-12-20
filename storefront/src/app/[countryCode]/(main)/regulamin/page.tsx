@@ -270,14 +270,14 @@ export default function TermsPage() {
                 <li>
                   Szczegółowe informacje dotyczące możliwości skorzystania przez
                   Konsumenta z pozasądowych sposobów rozpatrywania reklamacji
-                  dostępne są na stronie{" "}
+                  oraz rejestr uprawnionych podmiotów dostępne są na stronie{" "}
                   <a
-                    href="https://ec.europa.eu/consumers/odr"
+                    href="https://polubowne.uokik.gov.pl/"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-brand-primary hover:underline"
                   >
-                    platformy ODR
+                    Urzędu Ochrony Konkurencji i Konsumentów
                   </a>
                   .
                 </li>
@@ -300,7 +300,7 @@ export default function TermsPage() {
                   oraz ustawy z dnia 30 maja 2014 r. o prawach konsumenta.
                 </li>
                 <li>
-                  Regulamin obowiązuje od dnia 18.03.2026 r.
+                  Regulamin obowiązuje od dnia 20.12.2026 r.
                 </li>
               </ol>
             </section>
