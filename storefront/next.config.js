@@ -52,6 +52,20 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  // Rose Mist was sold under the handle of the test product it was built from.
+  // Keeps links to the old address working.
+  async redirects() {
+    const from = "products/produkt-testowy"
+    const to = "products/rose-mist-hydrolat-z-rozy-damascenskiej"
+    return [
+      { source: `/${from}`, destination: `/${to}`, permanent: true },
+      {
+        source: `/:countryCode/${from}`,
+        destination: `/:countryCode/${to}`,
+        permanent: true,
+      },
+    ]
+  },
   images: {
     remotePatterns: [
       {
